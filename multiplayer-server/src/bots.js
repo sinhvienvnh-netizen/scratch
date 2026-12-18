@@ -49,7 +49,7 @@ class Bot {
 class BotSim {
   constructor({ seed = 1, count = 40, walls, data, zone } = {}) {
     this.rnd = mulberry32(seed); this.walls = walls || loadWalls(); this.data = data || loadData();
-    this.zone = zone || { x: 0, y: 0, r: 5978 }; this.tickNo = 0; this.targets = []; this.events = []; this.lootEvents = []; this.lootTaken = new Uint8Array((this.data.lootX || []).length);
+    this.zone = zone || { x: 0, y: 0, r: 5978 }; this.tickNo = 0; this.botVsBot = true; this.targets = []; this.events = []; this.lootEvents = []; this.lootTaken = new Uint8Array((this.data.lootX || []).length);
     this.bots = []; for (let i = 1; i <= count; i++) this.bots.push(new Bot(i, this));
   }
   rand(a, b) { return a + Math.floor(this.rnd() * (b - a + 1)); }
@@ -59,6 +59,7 @@ class BotSim {
   _nearest(b) {
     let best = null, bd = SIGHT;
     for (const t of this.targets) { const d = Math.hypot(t.x - b.x, t.y - b.y); if (d < bd && los(this.walls, b.x, b.y, t.x, t.y)) { bd = d; best = t; } }
+    if (this.botVsBot) for (const o of this.bots) { if (o === b || !o.alive) continue; const d = Math.hypot(o.x - b.x, o.y - b.y); if (d < bd && los(this.walls, b.x, b.y, o.x, o.y)) { bd = d; best = { id: 'bot' + o.i, x: o.x, y: o.y, bot: o }; } }
     return best ? { t: best, d: bd } : null;
   }
   _nearestLoot(b) {
@@ -97,6 +98,7 @@ class BotSim {
     if (en) nw = en.d < ATTACK ? 5 : 4; else if (b.state === 4 || b.state === 5) nw = 1;
     if (!en && b.gun === 0 && dist <= zt) { b.lootTgt = this._nearestLoot(b); if (b.lootTgt >= 0) nw = 2; }
     else if (!en && b.hp < 120 && b.gun > 0 && dist <= zt) { nw = 7; }
+    if (en && b.hp < 70) nw = 7;
     if (dist > zt) nw = 8;
     if (nw !== b.state) {
       b.state = nw; b.stT = 0;
@@ -112,12 +114,12 @@ class BotSim {
         b.spd = 4;
       }
       if (b.state === 2 && b.lootTgt >= 0) { b.hdg = this._angleTo(b.x, b.y, this.data.lootX[b.lootTgt], this.data.lootY[b.lootTgt]); b.spd = 6; }
-      if (b.state === 7) { b.spd = 0; }
+      if (b.state === 7) { if (b.tgt) { b.hdg = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y) + 180; b.spd = 8; } else b.spd = 0; }
       if (b.state === 4 && b.tgt) { b.hdg = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y); b.spd = 7; }
-      if (b.state === 5 && b.tgt) { b.hdg = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y); b.spd = 0; }
+      if (b.state === 5 && b.tgt) { b.aim = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y); if (this.rnd() < 0.25) b.sg = -(b.sg || 1); b.hdg = b.aim + 90 * (b.sg || 1); b.spd = 3; } // strafe sideways while aiming
       if (b.state === 8) { b.hdg = this._angleTo(b.x, b.y, z.x, z.y); b.spd = 8; }
     }
-    b.face = b.hdg;
+    b.face = b.state === 5 && b.tgt ? b.aim : b.hdg;
   }
   tick() {
     this.tickNo++;
@@ -128,7 +130,8 @@ class BotSim {
       if (b.state === 2 && b.lootTgt >= 0 && !this.lootTaken[b.lootTgt] && Math.hypot(this.data.lootX[b.lootTgt] - b.x, this.data.lootY[b.lootTgt] - b.y) < 35) { this.lootTaken[b.lootTgt] = 1; this.lootEvents.push(this.data.lootIdx[b.lootTgt]); b.gun = this.data.lootGun[b.lootTgt]; b.lootTgt = -1; }
       if (b.state === 7 && b.hp < 200) b.hp = Math.min(200, b.hp + 0.4);
       if (!b.gun && this.tickNo >= b.lootAt) b.gun = 1; // simulated looting: bot "finds" a gun after 20-80 s (real loot positions not modelled)
-      if (b.state === 5 && b.tgt && b.fr % this._fireEvery(b.gun) === 0) this.events.push({ x: Math.round(b.x), y: Math.round(b.y), dir: Math.round(norm(b.hdg + (this.rnd() * 2 - 1) * SPREAD)), dmg: this._dmg(b.gun), gun: b.gun });
+      if (b.state === 5 && b.tgt && b.fr % this._fireEvery(b.gun) === 0) this.events.push({ x: Math.round(b.x), y: Math.round(b.y), dir: Math.round(norm(b.aim + (this.rnd() * 2 - 1) * SPREAD)), dmg: this._dmg(b.gun), gun: b.gun });
+      if (b.state === 5 && b.tgt && b.tgt.t.bot && b.fr % this._fireEvery(b.gun) === 0 && this.rnd() < 0.6) { const o = b.tgt.t.bot; if (o.alive) { o.hp -= this._dmg(b.gun); if (o.hp < 1) { o.alive = false; o.hp = 0; o.spd = 0; this.botKills = (this.botKills || 0) + 1; } } } // bot-vs-bot: hit chance 60%
       b.exp += b.spd;
       if (b.spd > 0) {
         this._move(b);

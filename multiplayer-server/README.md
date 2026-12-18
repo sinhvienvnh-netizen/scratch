@@ -51,3 +51,6 @@ Bot nhặt loot súng thật (data/botdata.json: lootX/lootY/lootGun), sát thư
 
 ## MP-06
 Đồng bộ loot: `loot_taken{index}` (server→client), `loot_pick{index 1..260}` (client→server). Test serverbots 16/16.
+
+## MP-07
+Bot bắn nhau (60%), né ngang, chạy trốn khi hp<70, hồi máu. Test serverbots 17/17.
