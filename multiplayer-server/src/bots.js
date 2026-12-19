@@ -19,27 +19,35 @@ function loadWalls(file = path.join(__dirname, '..', 'data', 'walls.bin')) {
 }
 function loadData(file = path.join(__dirname, '..', 'data', 'botdata.json')) { if (!_data) _data = JSON.parse(fs.readFileSync(file, 'utf8')); return _data; }
 
-function isWall(walls, wx, wy) {
-  const px = Math.floor(WALL_C + wx / WALL_SCALE), py = Math.floor(WALL_C - wy / WALL_SCALE);
+function isWall(walls, wx, wy, ws = WALL_SCALE) { // ws = world units per wall-mask pixel (2.66875 at world scale 1, 5.3375 at scale 2)
+  const px = Math.floor(WALL_C + wx / ws), py = Math.floor(WALL_C - wy / ws);
   if (px < 0 || py < 0 || px >= WALL_PX || py >= WALL_PX) return true; // outside the map = wall
   return (walls[py * 600 + (px >> 3)] >> (7 - (px & 7)) & 1) === 1;
 }
 // line of sight: true if no wall between the two world points (sampled every 40 units)
-function los(walls, x0, y0, x1, y1) {
+function los(walls, x0, y0, x1, y1, ws = WALL_SCALE) {
   const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 40);
-  for (let i = 1; i < n; i++) if (isWall(walls, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n)) return false;
+  for (let i = 1; i < n; i++) if (isWall(walls, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, ws)) return false;
   return true;
 }
 const SIGHT = 700, ATTACK = 450, FIRE_EVERY = 24, FIRE_DMG = 9, SPREAD = 6, LOOT_MIN = 600, LOOT_MAX = 2400;
 const R = 9, DIAG = R * Math.SQRT1_2; // bot body radius in world units (costume ~19x25 units)
 const PROBES = [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R], [DIAG, DIAG], [-DIAG, DIAG], [DIAG, -DIAG], [-DIAG, -DIAG]];
-function blocked(walls, x, y) { for (const [dx, dy] of PROBES) if (isWall(walls, x + dx, y + dy)) return true; return false; }
+function blocked(walls, x, y, ws = WALL_SCALE) { for (const [dx, dy] of PROBES) if (isWall(walls, x + dx, y + dy, ws)) return true; return false; }
+// MP-10: world scale S (1 = old map, 2 = map x2). Layout data (spawns, loot, loot-search radius) x S, speeds x (1 + (S-1)/2), bounds x S.
+function scaleData(d, S) {
+  if (S === 1) return d;
+  const m = a => (a || []).map(v => v * S), o = Object.assign({}, d);
+  o.spawnX = m(d.spawnX); o.spawnY = m(d.spawnY); o.lootX = m(d.lootX); o.lootY = m(d.lootY);
+  o.cfg = (d.cfg || []).map((v, i) => i % 6 === 5 ? v * S : v); // loot search radius per difficulty
+  return o;
+}
 
 class Bot {
   constructor(i, sim) {
     const rnd = sim.rnd, d = sim.data; this.i = i;
     let s = Math.floor(rnd() * d.spawnX.length);
-    for (let k = 0; k < 20 && blocked(sim.walls, d.spawnX[s], d.spawnY[s]); k++) s = Math.floor(rnd() * d.spawnX.length); // never spawn inside a wall
+    for (let k = 0; k < 20 && blocked(sim.walls, d.spawnX[s], d.spawnY[s], sim.ws); k++) s = Math.floor(rnd() * d.spawnX.length); // never spawn inside a wall
     this.x = d.spawnX[s]; this.y = d.spawnY[s]; this.hdg = Math.floor(rnd() * 361) - 180; this.face = this.hdg;
     this.hp = 200; this.alive = true; this.gun = 0; this.state = 0; this.stT = 0; this.fr = 1 + Math.floor(rnd() * 30); this.spd = 0;
     this.lootAt = sim.rand(LOOT_MIN * 5, LOOT_MAX * 2); this.tgt = null; this.lootTgt = -1; this.skip = new Set(); this.heal = 0; this.stuck = 0; this.ovr = 0; this.dur = 10 + Math.floor(rnd() * 51); this.style = i % 5; this.exp = 0; this.ckx = this.x; this.cky = this.y;
@@ -47,9 +55,9 @@ class Bot {
 }
 
 class BotSim {
-  constructor({ seed = 1, count = 40, walls, data, zone } = {}) {
-    this.rnd = mulberry32(seed); this.walls = walls || loadWalls(); this.data = data || loadData();
-    this.zone = zone || { x: 0, y: 0, r: 5978 }; this.tickNo = 0; this.botVsBot = true; this.targets = []; this.events = []; this.lootEvents = []; this.lootTaken = new Uint8Array((this.data.lootX || []).length);
+  constructor({ seed = 1, count = 40, walls, data, zone, scale = 1 } = {}) {
+    this.S = scale === 2 ? 2 : 1; this.ws = WALL_SCALE * this.S; this.vf = 1 + (this.S - 1) * 0.5; this.rnd = mulberry32(seed); this.walls = walls || loadWalls(); this.data = scaleData(data || loadData(), this.S);
+    this.zone = zone || { x: 0, y: 0, r: 5978 * this.S }; this.tickNo = 0; this.botVsBot = true; this.targets = []; this.events = []; this.lootEvents = []; this.lootTaken = new Uint8Array((this.data.lootX || []).length);
     this.bots = []; for (let i = 1; i <= count; i++) this.bots.push(new Bot(i, this));
   }
   rand(a, b) { return a + Math.floor(this.rnd() * (b - a + 1)); }
@@ -58,12 +66,12 @@ class BotSim {
   setZone(x, y, r) { if ([x, y, r].every(Number.isFinite) && r > 0) this.zone = { x, y, r }; }
   _nearest(b) {
     let best = null, bd = SIGHT;
-    for (const t of this.targets) { const d = Math.hypot(t.x - b.x, t.y - b.y); if (d < bd && los(this.walls, b.x, b.y, t.x, t.y)) { bd = d; best = t; } }
-    if (this.botVsBot) for (const o of this.bots) { if (o === b || !o.alive) continue; const d = Math.hypot(o.x - b.x, o.y - b.y); if (d < bd && los(this.walls, b.x, b.y, o.x, o.y)) { bd = d; best = { id: 'bot' + o.i, x: o.x, y: o.y, bot: o }; } }
+    for (const t of this.targets) { const d = Math.hypot(t.x - b.x, t.y - b.y); if (d < bd && los(this.walls, b.x, b.y, t.x, t.y, this.ws)) { bd = d; best = t; } }
+    if (this.botVsBot) for (const o of this.bots) { if (o === b || !o.alive) continue; const d = Math.hypot(o.x - b.x, o.y - b.y); if (d < bd && los(this.walls, b.x, b.y, o.x, o.y, this.ws)) { bd = d; best = { id: 'bot' + o.i, x: o.x, y: o.y, bot: o }; } }
     return best ? { t: best, d: bd } : null;
   }
   _nearestLoot(b) {
-    const d = this.data, n = d.lootX ? d.lootX.length : 0; let best = -1, bd = 1000;
+    const d = this.data, n = d.lootX ? d.lootX.length : 0; let best = -1, bd = 1000 * this.S;
     for (let i = 0; i < n; i++) { if (this.lootTaken[i] || b.skip.has(i)) continue; const q = Math.hypot(d.lootX[i] - b.x, d.lootY[i] - b.y); if (q < bd) { bd = q; best = i; } }
     return best;
   }
@@ -76,12 +84,12 @@ class BotSim {
     const turn = this.data.turn; let ok = false, t = 0, dir = b.hdg;
     while (!ok && t < 5) {
       dir = norm(b.hdg + turn[t]); const nx = b.x + b.spd * sin(dir), ny = b.y + b.spd * cos(dir);
-      if (blocked(this.walls, nx, ny)) t++; else { b.x = nx; b.y = ny; ok = true; }
+      if (blocked(this.walls, nx, ny, this.ws)) t++; else { b.x = nx; b.y = ny; ok = true; }
     }
     if (ok) b.hdg = dir;
     else {
       dir = norm(b.hdg + 180); const nx = b.x + b.spd * sin(dir), ny = b.y + b.spd * cos(dir);
-      if (!blocked(this.walls, nx, ny)) { b.x = nx; b.y = ny; }
+      if (!blocked(this.walls, nx, ny, this.ws)) { b.x = nx; b.y = ny; }
       b.hdg = dir; b.stuck += 0.5;
     }
   }
@@ -106,18 +114,18 @@ class BotSim {
       if (nw === 0) b.dur = this.rand(20, 70);
     }
     b.spd = 0;
-    if (b.ovr > 0) { b.ovr--; b.spd = 6; }
+    if (b.ovr > 0) { b.ovr--; b.spd = 6 * this.vf; }
     else {
       if (b.state === 1) {
         if (b.stT % 120 === 0) b.hdg += this.rand(-70, 70);
-        if (Math.abs(b.x) > 5900 || Math.abs(b.y) > 5900) b.hdg = this._angleTo(b.x, b.y, 0, 0);
-        b.spd = 4;
+        if (Math.abs(b.x) > 5900 * this.S || Math.abs(b.y) > 5900 * this.S) b.hdg = this._angleTo(b.x, b.y, 0, 0);
+        b.spd = 4 * this.vf;
       }
-      if (b.state === 2 && b.lootTgt >= 0) { b.hdg = this._angleTo(b.x, b.y, this.data.lootX[b.lootTgt], this.data.lootY[b.lootTgt]); b.spd = 6; }
-      if (b.state === 7) { if (b.tgt) { b.hdg = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y) + 180; b.spd = 8; } else b.spd = 0; }
-      if (b.state === 4 && b.tgt) { b.hdg = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y); b.spd = 7; }
-      if (b.state === 5 && b.tgt) { b.aim = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y); if (this.rnd() < 0.25) b.sg = -(b.sg || 1); b.hdg = b.aim + 90 * (b.sg || 1); b.spd = 3; } // strafe sideways while aiming
-      if (b.state === 8) { b.hdg = this._angleTo(b.x, b.y, z.x, z.y); b.spd = 8; }
+      if (b.state === 2 && b.lootTgt >= 0) { b.hdg = this._angleTo(b.x, b.y, this.data.lootX[b.lootTgt], this.data.lootY[b.lootTgt]); b.spd = 6 * this.vf; }
+      if (b.state === 7) { if (b.tgt) { b.hdg = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y) + 180; b.spd = 8 * this.vf; } else b.spd = 0; }
+      if (b.state === 4 && b.tgt) { b.hdg = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y); b.spd = 7 * this.vf; }
+      if (b.state === 5 && b.tgt) { b.aim = this._angleTo(b.x, b.y, b.tgt.t.x, b.tgt.t.y); if (this.rnd() < 0.25) b.sg = -(b.sg || 1); b.hdg = b.aim + 90 * (b.sg || 1); b.spd = 3 * this.vf; } // strafe sideways while aiming
+      if (b.state === 8) { b.hdg = this._angleTo(b.x, b.y, z.x, z.y); b.spd = 8 * this.vf; }
     }
     b.face = b.state === 5 && b.tgt ? b.aim : b.hdg;
   }
@@ -135,7 +143,7 @@ class BotSim {
       b.exp += b.spd;
       if (b.spd > 0) {
         this._move(b);
-        b.x = Math.max(-6150, Math.min(6150, b.x)); b.y = Math.max(-6150, Math.min(6150, b.y));
+        const L = 6150 * this.S; b.x = Math.max(-L, Math.min(L, b.x)); b.y = Math.max(-L, Math.min(L, b.y));
       }
       if (b.fr % 30 === 0) {
         if (b.exp > 40 && Math.abs(b.x - b.ckx) + Math.abs(b.y - b.cky) < b.exp * 0.2) {
@@ -154,4 +162,4 @@ class BotSim {
   }
   snapshot() { const r = (v, d = 10) => Math.round(v * d) / d; return this.bots.map(b => [b.i, r(b.x), r(b.y), r(norm(b.face)), b.gun > 0 ? 1 : 0, b.alive ? 1 : 0]); }
 }
-module.exports = { los, SIGHT, ATTACK, FIRE_EVERY, FIRE_DMG, BotSim, loadWalls, loadData, isWall, blocked, WALL_SCALE, WALL_C };
+module.exports = { scaleData, los, SIGHT, ATTACK, FIRE_EVERY, FIRE_DMG, BotSim, loadWalls, loadData, isWall, blocked, WALL_SCALE, WALL_C };

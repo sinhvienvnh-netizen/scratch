@@ -11,7 +11,7 @@ function cleanName(s) {
 }
 const SCHEMAS = {
   hello: { name: 'string?', avatarId: 'int?', reconnectToken: 'token?' },
-  create_room: {},
+  create_room: { worldScale: 'int?' },
   join_room: { roomCode: 'code' },
   set_ready: { ready: 'bool' },
   request_room_state: {},

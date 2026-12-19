@@ -6,7 +6,7 @@ class MessageRouter {
   err(p, code, message) { this.presence.toPlayer(p, { type: 'error', code, message }); }
   handle(p, msg) {
     switch (msg.type) {
-      case 'create_room': return this.createRoom(p);
+      case 'create_room': return this.createRoom(p, msg);
       case 'join_room': return this.joinRoom(p, msg.roomCode);
       case 'set_ready': return this.setReady(p, msg.ready);
       case 'request_room_state': return this.roomState(p);
@@ -23,9 +23,9 @@ class MessageRouter {
       case 'hello': return this.err(p, 'ALREADY_HELLO', 'hello already completed');
     }
   }
-  createRoom(p) {
+  createRoom(p, msg) {
     if (p.roomCode) return this.err(p, 'ALREADY_IN_ROOM', 'leave current room first');
-    const room = this.rooms.create(p);
+    const room = this.rooms.create(p); room.worldScale = msg && msg.worldScale === 2 ? 2 : 1;
     this.log('room created', room.code);
     this.presence.toPlayer(p, { type: 'room_created', selfId: p.playerId, room: this.presence.snapshot(room) });
   }
@@ -61,7 +61,7 @@ class MessageRouter {
     room.status = 'PLAYING'; room.matchStartedAt = Date.now(); room.matchSize = members.length; this.rooms.touch(room);
     for (const m of members) { m.alive = true; m.pos = null; m.dirty = false; m._win = { pos: [], fire: [] }; }
     const seed = require('crypto').randomInt(1, 2 ** 31 - 1);
-    room.sim = this.config.serverBots ? new (require('./bots').BotSim)({ seed }) : null; // MP-04: server-run bots (opt-in with SERVER_BOTS=1)
+    room.sim = this.config.serverBots ? new (require('./bots').BotSim)({ seed, scale: room.worldScale }) : null; // MP-04: server-run bots (opt-in with SERVER_BOTS=1)
     this.presence.toRoom(room, { type: 'game_started', roomCode: room.code, seed, startedAt: room.matchStartedAt, players: members.map(m => m.playerId), serverBots: !!room.sim });
     this.log('match started', room.code, members.length);
   }
