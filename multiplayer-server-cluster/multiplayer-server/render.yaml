@@ -1,0 +1,62 @@
+# Render Blueprint: 1 Master + 2 Workers, all free plan, Singapore.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo. Then see DEPLOY_RENDER.md (secrets, URLs).
+# If a service name is already taken on Render, rename it here AND in the *_URL values below.
+services:
+  - type: web
+    name: ffbot-master
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: multiplayer-server
+    buildCommand: npm install --omit=dev
+    startCommand: npm run start:master
+    healthCheckPath: /health
+    envVars:
+      - key: CLUSTER_SECRET
+        sync: false            # you type the same value on every service
+      - key: MAX_ROOMS_PER_WORKER
+        value: "4"
+      - key: ALLOWED_ORIGINS
+        value: https://turbowarp.org,https://*.turbowarp.org
+
+  - type: web
+    name: ffbot-worker-1
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: multiplayer-server
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: CLUSTER_SECRET
+        sync: false
+      - key: MASTER_URL
+        value: wss://ffbot-master.onrender.com
+      - key: PUBLIC_WS_URL
+        value: wss://ffbot-worker-1.onrender.com
+      - key: MAX_ROOMS
+        value: "4"
+      - key: ALLOWED_ORIGINS
+        value: https://turbowarp.org,https://*.turbowarp.org
+
+  - type: web
+    name: ffbot-worker-2
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: multiplayer-server
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: CLUSTER_SECRET
+        sync: false
+      - key: MASTER_URL
+        value: wss://ffbot-master.onrender.com
+      - key: PUBLIC_WS_URL
+        value: wss://ffbot-worker-2.onrender.com
+      - key: MAX_ROOMS
+        value: "4"
+      - key: ALLOWED_ORIGINS
+        value: https://turbowarp.org,https://*.turbowarp.org
