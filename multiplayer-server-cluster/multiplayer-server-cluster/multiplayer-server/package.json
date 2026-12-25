@@ -1,0 +1,24 @@
+{
+  "name": "ffbot-multiplayer-server",
+  "version": "0.2.0",
+  "description": "FREE FIRE BOT - multiplayer server (worker) + master matchmaker",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node test/run-tests.js",
+    "start:master": "node src/master.js",
+    "start:worker": "node src/server.js",
+    "test:cluster": "node test/cluster-tests.js",
+    "test:compact": "node test/compact-aoi-tests.js",
+    "test:interp": "node test/interp-tests.js",
+    "test:p4": "node test/p4-tests.js",
+    "test:all": "node test/run-tests.js && node test/serverbots-tests.js && node test/scale2-tests.js && node test/bots-tests.js && node test/match-tests.js && node test/ext-test.js && node test/ext-match-test.js && node test/cluster-tests.js && node test/compact-aoi-tests.js && node test/interp-tests.js && node test/p4-tests.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,15 @@
+PASS ext A connects (ONLINE)
+PASS ext A creates room
+PASS ext B joins (lower-case code accepted client side)
+PASS names/avatars
+PASS ready propagates to A
+PASS event counter increments on events
+PASS B goes RECONNECTING
+PASS A sees B RECONNECTING
+PASS B auto-reconnects, same id, room kept
+PASS A sees B ONLINE again
+PASS host leaves -> B becomes host
+PASS B disconnect (intentional) -> room deleted immediately
+PASS bad URL rejected
+PASS server error surfaced (ROOM_NOT_FOUND)
+EXT SUMMARY 14/14
