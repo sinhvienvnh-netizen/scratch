@@ -15,14 +15,15 @@ function load(env = process.env) {
     maxPayload: num(env.MAX_PAYLOAD_BYTES, 4096),
     rateBurst: num(env.RATE_BURST, 160),
     ratePerSec: num(env.RATE_PER_SEC, 100),
-    posPerSec: num(env.POS_PER_SEC, 20),
+    posPerSec: num(env.POS_PER_SEC, 30),
     firePerSec: num(env.FIRE_PER_SEC, 12),
     serverBots: env.SERVER_BOTS !== '0',
     botTickMs: 1000 / 30, botSendEvery: 3,
     botsPerSec: num(env.BOTS_PER_SEC, 15),
     botFirePerSec: num(env.BOT_FIRE_PER_SEC, 40),
     botHitPerSec: num(env.BOT_HIT_PER_SEC, 30),
-    tickMs: num(env.SNAPSHOT_TICK_MS, 100),
+    tickMs: num(env.SNAPSHOT_TICK_MS, 50), // 20 Hz player snapshots
+    maxMoveUps: num(env.MAX_MOVE_UPS, 1500), // anti-teleport: max plausible player speed (units/s); 0 = off
     minPlayersToStart: num(env.MIN_PLAYERS_TO_START, 2),
     matchMaxMs: num(env.MATCH_MAX_MS, 60 * 60 * 1000),
     // ---- cluster (Master / Worker) ----
@@ -36,7 +37,7 @@ function load(env = process.env) {
     aoiRadius: num(env.AOI_RADIUS, 1600),          // area of interest (world units) for compact clients
     botNearEvery: num(env.BOT_NEAR_EVERY, 1),      // near bots every N sim ticks (30 Hz sim: 1 = 30 Hz)
     botFarEvery: num(env.BOT_FAR_EVERY, 15),       // far bots every N sim ticks (15 = 2 Hz)
-    farPlayerEveryTicks: num(env.FAR_PLAYER_EVERY_TICKS, 5), // far players every N snapshot ticks (5 x 100 ms = 2 Hz)
+    farPlayerEveryTicks: num(env.FAR_PLAYER_EVERY_TICKS, 10), // far players every N snapshot ticks (5 x 100 ms = 2 Hz)
     bulletSpeedUps: num(env.BULLET_SPEED_UPS, 600), // world units per second (20 units/frame at 30 fps)
     lagCompMaxMs: num(env.LAG_COMP_MAX_MS, 200),
     version: 1

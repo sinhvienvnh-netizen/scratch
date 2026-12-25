@@ -1,0 +1,100 @@
+import json,zipfile,sys,hashlib,base64
+S='/tmp/claude-0/-home-claude/04aeabb1-f4f3-5178-9bb6-1796ddc34562/scratchpad/'
+sys.path.insert(0,S+'scripts')
+from dsl31 import *
+SRC='/mnt/user-data/outputs/FREE_FIRE_BOT_PHASE_8.sb3'
+OUT=sys.argv[1]
+EXT=open('/mnt/user-data/outputs/multiplayer-client/ffbot-network-extension.js','rb').read()
+zin=zipfile.ZipFile(SRC); pj=json.loads(zin.read('project.json'))
+ST=[t for t in pj['targets'] if t['isStage']][0]
+assert not any(t['name']=='NetworkManager' for t in pj['targets'])
+# ---- costumes (SVG) ----
+def svg_chip():
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="110" height="34" viewBox="0 0 110 34"><rect x="1" y="1" width="108" height="32" rx="10" fill="#1b5e20" stroke="#69f0ae" stroke-width="2"/>'
+            '<circle cx="18" cy="17" r="5" fill="#69f0ae"/><text x="62" y="23" font-family="Arial, sans-serif" font-size="16" font-weight="bold" fill="#ffffff" text-anchor="middle">ONLINE</text></svg>')
+BT=[('KẾT NỐI',110),('TẠO PHÒNG',66),('VÀO PHÒNG',22),('SẴN SÀNG',-22),('RỜI PHÒNG',-66),('NGẮT KẾT NỐI',-110)]
+def svg_panel():
+    s='<svg xmlns="http://www.w3.org/2000/svg" width="600" height="340" viewBox="0 0 600 340">'
+    s+='<rect x="2" y="2" width="596" height="336" rx="18" fill="#0d1b12" fill-opacity="0.96" stroke="#69f0ae" stroke-width="3"/>'
+    s+='<text x="20" y="34" font-family="Arial, sans-serif" font-size="22" font-weight="bold" fill="#69f0ae">PHÒNG CHỜ ONLINE</text>'
+    s+='<rect x="18" y="52" width="320" height="270" rx="10" fill="#000" fill-opacity="0.35" stroke="#2e7d32" stroke-width="2"/>'
+    for t,y in BT:
+        cy=170-y
+        s+=f'<rect x="415" y="{cy-19}" width="150" height="38" rx="9" fill="#1b5e20" stroke="#69f0ae" stroke-width="2"/><text x="490" y="{cy+6}" font-family="Arial, sans-serif" font-size="15" font-weight="bold" fill="#fff" text-anchor="middle">{t}</text>'
+    s+='<rect x="555" y="15" width="30" height="30" rx="7" fill="#b71c1c" stroke="#ff8a80" stroke-width="2"/><text x="570" y="37" font-family="Arial, sans-serif" font-size="20" font-weight="bold" fill="#fff" text-anchor="middle">X</text></svg>'
+    return s
+assets={}
+def asset(name,svg,w,h):
+    b=svg.encode(); md=hashlib.md5(b).hexdigest(); assets[md+'.svg']=b
+    return dict(name=name,bitmapResolution=1,dataFormat='svg',assetId=md,md5ext=md+'.svg',rotationCenterX=w/2,rotationCenterY=h/2)
+costumes=[asset('chip',svg_chip(),110,34),asset('panel',svg_panel(),600,340)]
+# ---- target ----
+LV={n:'mp_v_'+n for n in ['NET_OPEN','NET_CLK','NET_SEQ','NET_URL','NET_I']}
+variables={LV[n]:[n,d] for n,d in [('NET_OPEN',0),('NET_CLK',0),('NET_SEQ',-1),('NET_URL','ws://localhost:8080'),('NET_I',0)]}
+LIST_ID='mp_l_NET_LOBBY'; ST['lists'][LIST_ID]=['NET_LOBBY',[]]
+B={}
+tgt=dict(isStage=False,name='NetworkManager',variables=variables,lists={},broadcasts={},blocks=B,comments={},currentCostume=0,costumes=costumes,sounds=[],
+         volume=100,layerOrder=max(t.get('layerOrder',0) for t in pj['targets'])+1,visible=False,x=-372,y=205,size=100,direction=90,draggable=False,rotationStyle='all around')
+pj['targets'].append(tgt)
+g=H('mp1_',B,ST,locs=LV)
+def E(op,**a): return g.new('ffnet_'+op,{k:g.c(v) for k,v in a.items()})
+def ER(op,**a): return g.R(g.new('ffnet_'+op,{k:g.c(v) for k,v in a.items()}))
+def EB(op,**a): return [2,g.new('ffnet_'+op,{k:g.c(v) for k,v in a.items()})]
+def ask(q): return g.new('sensing_askandwait',{'QUESTION':g.c(q)})
+def ans(): return g.R(g.new('sensing_answer'))
+def inrect(cx,cy,hw,hh):
+    return g.andl(g.gt(g.mx(),cx-hw),g.lt(g.mx(),cx+hw),g.gt(g.my(),cy-hh),g.lt(g.my(),cy+hh))
+def showl(on=True): return g.new('data_showlist' if on else 'data_hidelist',fields={'LIST':g.LF('NET_LOBBY')})
+# refresh procedure
+def lst(*xs): return g.addl('NET_LOBBY',g.join(*xs))
+refresh=g.proc_def('net_refresh',[
+  g.delall('NET_LOBBY'),
+  lst('Trạng thái: ',ER('getStatus')),
+  lst('Phòng: ',ER('getRoomCode')),
+  lst('Người chơi: ',ER('getPlayerCount'),' / 40'),
+  g.IF(g.NOT(g.eq(ER('getLastError'),'')),lst('Lỗi: ',ER('getLastError'))),
+  g.set('NET_I',0),
+  g.repeat(ER('getPlayerCount'),g.chg('NET_I',1),
+     g.IFE(EB('getPlayerIsHost',I=g.v('NET_I')),
+        lst(g.v('NET_I'),'. ',ER('getPlayerName',I=g.v('NET_I')),'  [',ER('getPlayerState',I=g.v('NET_I')),'] (chủ phòng)'),
+        lst(g.v('NET_I'),'. ',ER('getPlayerName',I=g.v('NET_I')),'  [',ER('getPlayerState',I=g.v('NET_I')),']')))
+],y=900)
+def click_chip(): return g.IF(inrect(-372,205,55,17),g.set('NET_OPEN',1),g.call('net_refresh'))
+def panel_clicks():
+    bx=190
+    return [
+      g.IF(inrect(bx,110,75,19),g.IF(g.eq(ER('getStatus'),'DISCONNECTED'),
+            ask('Địa chỉ server (để trống = '+'mặc định)'),g.IF(g.NOT(g.eq(ans(),'')),g.set('NET_URL',ans())),
+            ask('Tên hiển thị của bạn (tối đa 20 ký tự):'),
+            E('connect',URL=g.v('NET_URL'),NAME=ans(),AVATAR=0))),
+      g.IF(inrect(bx,66,75,19),g.IF(g.eq(ER('getStatus'),'ONLINE'),E('createRoom'))),
+      g.IF(inrect(bx,22,75,19),g.IF(g.eq(ER('getStatus'),'ONLINE'),ask('Nhập mã phòng:'),E('joinRoom',CODE=ans()))),
+      g.IF(inrect(bx,-22,75,19),g.IF(g.NOT(g.eq(ER('getRoomCode'),'')),E('setReady',READY=g.NOT(EB('getPlayerReady',I=ER('getMyIndex')))))),
+      g.IF(inrect(bx,-66,75,19),E('leaveRoom')),
+      g.IF(inrect(bx,-110,75,19),E('disconnect')),
+      g.IF(inrect(270,140,15,15),g.set('NET_OPEN',0),showl(False)),
+    ]
+def ui_loop():
+    return g.forever(
+      g.IFE(g.OR(g.eq(g.v('INV_HUD'),1),g.eq(g.v('LOADING'),1)),
+         [g.hide(),g.set('NET_OPEN',0),showl(False)],
+         [g.IFE(g.eq(g.v('NET_OPEN'),0),
+             [g.costume('chip'),g.goto(-372,205),g.show(),g.front(),showl(False)],
+             [g.costume('panel'),g.goto(0,0),g.show(),g.front(),showl(True)])]),
+      g.IFE(g.mdown(),
+         g.IF(g.eq(g.v('NET_CLK'),0),g.set('NET_CLK',1),
+              g.IFE(g.eq(g.v('NET_OPEN'),0),
+                    g.IF(g.eq(g.v('INV_HUD'),0),g.IF(g.eq(g.v('LOADING'),0),click_chip())),
+                    panel_clicks())),
+         g.set('NET_CLK',0)),
+      g.IF(g.NOT(g.eq(ER('getEventSeq'),g.v('NET_SEQ'))),g.set('NET_SEQ',ER('getEventSeq')),g.call('net_refresh')))
+g.script(g.hat_flag(),[g.hide(),g.set('NET_OPEN',0),g.set('NET_CLK',0),g.set('NET_SEQ',-1),showl(False),g.call('net_refresh'),ui_loop()],y=0)
+g.fix()
+# ---- project-level wiring ----
+pj['extensions'].append('ffnet'); pj.setdefault('extensionURLs',{})['ffnet']='data:text/javascript;base64,'+base64.b64encode(EXT).decode()
+pj['monitors'].append(dict(id=LIST_ID,mode='list',opcode='data_listcontents',params={'LIST':'NET_LOBBY'},spriteName=None,value=[],width=300,height=250,x=165,y=130,visible=False))
+zo=zipfile.ZipFile(OUT,'w',zipfile.ZIP_DEFLATED)
+for it in zin.infolist():
+    zo.writestr(it, json.dumps(pj,ensure_ascii=False,separators=(',',':')) if it.filename=='project.json' else zin.read(it.filename))
+for n,b in assets.items(): zo.writestr(n,b)
+zo.close(); print('ok',len(B),'blocks')

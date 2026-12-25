@@ -11,7 +11,8 @@
     "test:cluster": "node test/cluster-tests.js",
     "test:compact": "node test/compact-aoi-tests.js",
     "test:interp": "node test/interp-tests.js",
-    "test:all": "node test/run-tests.js && node test/serverbots-tests.js && node test/scale2-tests.js && node test/bots-tests.js && node test/match-tests.js && node test/ext-test.js && node test/ext-match-test.js && node test/cluster-tests.js && node test/compact-aoi-tests.js && node test/interp-tests.js"
+    "test:p4": "node test/p4-tests.js",
+    "test:all": "node test/run-tests.js && node test/serverbots-tests.js && node test/scale2-tests.js && node test/bots-tests.js && node test/match-tests.js && node test/ext-test.js && node test/ext-match-test.js && node test/cluster-tests.js && node test/compact-aoi-tests.js && node test/interp-tests.js && node test/p4-tests.js"
   },
   "engines": {
     "node": ">=18"

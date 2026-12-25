@@ -13,6 +13,7 @@ class MessageRouter {
       case 'request_room_state': return this.roomState(p);
       case 'leave_room': return this.leaveRoom(p, 'left');
       case 'start_game': return this.startGame(p);
+      case 'ping': if (this._allow(p, 'ping', 5)) this.presence.toPlayer(p, { type: 'pong', version: 1, c: msg.c }); return;
       case 'pos': return this.onPos(p, msg);
       case 'fire': return this.onFire(p, msg);
       case 'died': return this.onDied(p, msg);
@@ -105,7 +106,12 @@ class MessageRouter {
   _live(p) { const room = p.roomCode && this.rooms.get(p.roomCode); return room && room.status === 'PLAYING' && p.alive ? room : null; }
   onPos(p, m) {
     const room = this._live(p); if (!room) return; if (!this._allow(p, 'pos', this.config.posPerSec)) return;
-    p.pos = { x: m.x, y: m.y, dir: m.dir, gun: m.gun, hp: m.hp }; p.dirty = true; room.lastActivity = Date.now();
+    const now = Date.now(), max = this.config.maxMoveUps;
+    if (max > 0 && p.pos && p.posAt && now - p.posAt < 1000) { // anti-teleport: ignore an update that moved further than a player plausibly can
+      const dt = Math.max(now - p.posAt, 50) / 1000;
+      if (Math.hypot(m.x - p.pos.x, m.y - p.pos.y) > max * dt + 600) { p.speedViolations = (p.speedViolations || 0) + 1; return; }
+    }
+    p.posAt = now; p.pos = { x: m.x, y: m.y, dir: m.dir, gun: m.gun, hp: m.hp }; p.dirty = true; room.lastActivity = now;
   }
   onFire(p, m) {
     const room = this._live(p); if (!room) return; if (!this._allow(p, 'fire', this.config.firePerSec)) return;

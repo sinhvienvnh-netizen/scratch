@@ -12,7 +12,7 @@
       this.playerId = ''; this.token = ''; this.name = 'Player'; this.avatarId = 0;
       this.room = null; this.lastError = ''; this.eventSeq = 0; this.graceMs = 30000;
       this.bots = new Map(); this._botBuf = new Map(); this.lastBotSync = 0; this.botHits = []; this.curBotHit = null; this.serverBots = false; this.botKills = 0; this.lootQ = []; this.curLoot = 0; this.matchState = 'LOBBY'; this.matchPlayers = []; this.remote = new Map(); this.fired = []; this.curFired = null; this.myAlive = true; this.winnerId = ''; this.lastPos = 0; this.matchSeq = 0;
-      this.smooth = true; this._lastInterp = Date.now(); this.clockOffset = 0; this._m = null; this._pending = null; this._phase = ''; this.workerUrl = '';
+      this.smooth = true; this.interpDelay = 130; this.pingMs = 0; this._gapEma = 50; this._devEma = 10; this._lastPs = 0; this._fps = 0; this._fpsN = 0; this._fpsT = Date.now(); this._pingTimer = null; this._lastInterp = 0; this.clockOffset = 0; this._m = null; this._pending = null; this._phase = ''; this.workerUrl = '';
       this._intentional = false; this._retry = 0; this._retryTimer = null; this._lostAt = 0;
       try { this.token = sessionStorage.getItem('ffnet_token') || ''; } catch (e) { this.token = ''; }
     }
@@ -21,9 +21,9 @@
       return {
         id: 'ffnet', name: 'FF Network',
         blocks: [
-          { opcode: 'wakeServer', blockType: B.COMMAND, text: 'wake server [URL]', arguments: { URL: { type: A.STRING, defaultValue: 'wss://example.onrender.com' } } },
-          { opcode: 'connect', blockType: B.COMMAND, text: 'connect to [URL] as [NAME] avatar [AVATAR]', arguments: { URL: { type: A.STRING, defaultValue: 'ws://localhost:8080' }, NAME: { type: A.STRING, defaultValue: 'Player' }, AVATAR: { type: A.NUMBER, defaultValue: 0 } } },
-          { opcode: 'findMatch', blockType: B.COMMAND, text: 'find match via master [URL] as [NAME] avatar [AVATAR] mode [MODE] friend room code [ROOM]', arguments: { URL: { type: A.STRING, defaultValue: 'wss://ffbot-master.onrender.com' }, NAME: { type: A.STRING, defaultValue: 'Player' }, AVATAR: { type: A.NUMBER, defaultValue: 0 }, MODE: { type: A.STRING, menu: 'matchMode', defaultValue: 'create' }, ROOM: { type: A.STRING, defaultValue: '' } } },
+          { opcode: 'wakeServer', blockType: B.COMMAND, text: 'wake server [URL]', arguments: { URL: { type: A.STRING, defaultValue: 'wss://scratch-pqij.onrender.com' } } },
+          { opcode: 'connect', blockType: B.COMMAND, text: 'connect to [URL] as [NAME] avatar [AVATAR]', arguments: { URL: { type: A.STRING, defaultValue: 'wss://scratch-pqij.onrender.com' }, NAME: { type: A.STRING, defaultValue: 'Player' }, AVATAR: { type: A.NUMBER, defaultValue: 0 } } },
+          { opcode: 'findMatch', blockType: B.COMMAND, text: 'find match via master [URL] as [NAME] avatar [AVATAR] mode [MODE] friend room code [ROOM]', arguments: { URL: { type: A.STRING, defaultValue: 'wss://scratch-pqij.onrender.com' }, NAME: { type: A.STRING, defaultValue: 'Player' }, AVATAR: { type: A.NUMBER, defaultValue: 0 }, MODE: { type: A.STRING, menu: 'matchMode', defaultValue: 'create' }, ROOM: { type: A.STRING, defaultValue: '' } } },
           { opcode: 'getWorkerUrl', blockType: B.REPORTER, text: 'current worker url' },
           { opcode: 'setSmoothing', blockType: B.COMMAND, text: 'movement smoothing [S]', arguments: { S: { type: A.STRING, menu: 'onoff', defaultValue: 'on' } } },
           { opcode: 'disconnect', blockType: B.COMMAND, text: 'disconnect' },
@@ -55,6 +55,9 @@
           { opcode: 'getMatchState', blockType: B.REPORTER, text: 'match state' },
           { opcode: 'getMatchSeq', blockType: B.REPORTER, text: 'match start counter' },
           { opcode: 'getRemoteCount', blockType: B.REPORTER, text: 'remote player count' },
+          { opcode: 'getPing', blockType: B.REPORTER, text: 'ping (ms)' },
+          { opcode: 'getFps', blockType: B.REPORTER, text: 'display fps' },
+          { opcode: 'getInterpDelay', blockType: B.REPORTER, text: 'smoothing delay (ms)' },
           { opcode: 'getRemoteX', blockType: B.REPORTER, text: 'remote [I] x', arguments: { I: { type: A.NUMBER, defaultValue: 1 } } },
           { opcode: 'getRemoteY', blockType: B.REPORTER, text: 'remote [I] y', arguments: { I: { type: A.NUMBER, defaultValue: 1 } } },
           { opcode: 'getRemoteDir', blockType: B.REPORTER, text: 'remote [I] direction', arguments: { I: { type: A.NUMBER, defaultValue: 1 } } },
@@ -147,7 +150,7 @@
           try { sessionStorage.setItem('ffnet_token', this.token); } catch (e) {}
           if (!m.resumed) { this.room = null; this.matchState = 'LOBBY'; }
           if (typeof m.serverTime === 'number') this.clockOffset = m.serverTime - Date.now(); // used to timestamp shots in server time
-          this._retry = 0; this._setStatus('ONLINE');
+          this._retry = 0; this._setStatus('ONLINE'); this._startPing();
           if (this._pending) { const pd = this._pending; this._pending = null; if (pd.action === 'join' && pd.roomId) this.joinRoom({ CODE: pd.roomId }); else this.createRoom(); }
           break;
         case 'room_created': case 'room_joined': case 'room_state': this.room = m.room; if (m.room && m.room.status === 'PLAYING' && this.matchState !== 'PLAYING') { this.matchState = 'PLAYING'; } break;
@@ -160,7 +163,8 @@
         case 'game_started': {
           this.matchState = 'PLAYING'; this.matchSeq++; this.myAlive = true; this.winnerId = ''; this.matchPlayers = m.players.slice(); this.fired = []; this.curFired = null; this.bots = new Map(); this._botBuf = new Map(); this.botHits = []; this.curBotHit = null; this.serverBots = !!m.serverBots; this.botKills = 0; this.lootQ = []; this.curLoot = 0;
           this.remote = new Map(); for (const id of m.players) if (id !== this.playerId) this.remote.set(id, { x: 0, y: 0, dir: 90, tx: 0, ty: 0, td: 90, gun: 0, hp: 100, alive: true, seen: false }); break; }
-        case 'snapshot': for (const e of m.players) { const r = this.remote.get(e.playerId); if (r) { this._target(r, e.x, e.y, e.dir); r.gun = e.gun; r.hp = e.hp; r.seen = true; } } break;
+        case 'pong': if (typeof m.c === 'number') { const r = Date.now() - m.c; if (r >= 0 && r < 10000) this.pingMs = this.pingMs ? this.pingMs * 0.7 + r * 0.3 : r; } break;
+        case 'snapshot': this._arrival(Date.now()); for (const e of m.players) { const r = this.remote.get(e.playerId); if (r) { this._target(r, e.x, e.y, e.dir); r.gun = e.gun; r.hp = e.hp; r.seen = true; } } break;
         case 'bots_state': if (Array.isArray(m.bots)) for (const b of m.bots) if (Array.isArray(b) && b.length === 6) this._botUpdate(b[0], b[1], b[2], b[3], b[4], b[5] === 1); break;
         case 'bot_fired': if (this.fired.length < 200) this.fired.push({ x: m.x, y: m.y, dir: m.dir, gun: 0, dmg: m.dmg, playerId: 'bot' }); break;
         case 'loot_taken': if (Number.isInteger(m.index) && this.lootQ.length < 300) this.lootQ.push(m.index); break;
@@ -174,11 +178,20 @@
       }
       this.eventSeq++;
     }
-    // ---- smooth movement (entity interpolation) ----
-    // Network updates only move the TARGET; the displayed x/y/dir ease towards it every frame (x += (target-x)*0.35).
+    // ---- smooth movement (snapshot-buffer interpolation) ----
+    // Every network update is stored with its arrival time. Entities are DRAWN INTERP_DELAY_MS in the past and moved linearly between the two
+    // samples around that time, so motion is continuous at any frame rate even though the server only sends ~10-30 updates/s.
+    _arrival(now) { // learn the real update interval + jitter and size the render delay from it (1.6 intervals + 3x jitter, 80..220 ms)
+      if (this._lastPs) { const g = now - this._lastPs; if (g < 400) { this._devEma += (Math.abs(g - this._gapEma) - this._devEma) * 0.1; this._gapEma += (g - this._gapEma) * 0.1; } }
+      this._lastPs = now; const want = Math.max(80, Math.min(220, this._gapEma * 1.6 + this._devEma * 3)); this.interpDelay += (want - this.interpDelay) * 0.05;
+    }
     _target(e, x, y, dir) {
+      const now = Date.now();
       e.tx = x; e.ty = y; e.td = dir;
-      if (!this.smooth || !e.seen || Math.hypot(x - e.x, y - e.y) > 400) { e.x = x; e.y = y; e.dir = dir; } // first sight / teleport / respawn: snap
+      if (!this.smooth || !e.seen || Math.hypot(x - e.x, y - e.y) > 400) { e.x = x; e.y = y; e.dir = dir; e.buf = [{ t: now, x, y, d: dir }]; return; } // first sight / teleport / respawn: snap
+      const buf = e.buf || (e.buf = []); const last = buf[buf.length - 1];
+      if (last && now - last.t < 3) { last.x = x; last.y = y; last.d = dir; return; }
+      buf.push({ t: now, x, y, d: dir }); if (buf.length > 16) buf.shift();
     }
     _botUpdate(i, x, y, dir, gun, alive) {
       let b = this.bots.get(i);
@@ -186,25 +199,38 @@
       if (dir === null) dir = b.td; this._target(b, x, y, dir); b.seen = true;
       if (gun !== null) b.gun = gun; b.alive = alive;
     }
-    _ease(e, k) {
-      if (e.tx === undefined) return;
-      e.x += (e.tx - e.x) * k; e.y += (e.ty - e.y) * k;
-      let dd = ((e.td - e.dir + 540) % 360) - 180; e.dir += dd * k; if (e.dir > 180) e.dir -= 360; else if (e.dir <= -180) e.dir += 360; // shortest way round, keep (-180,180]
-      if (Math.abs(e.tx - e.x) < 0.05) e.x = e.tx; if (Math.abs(e.ty - e.y) < 0.05) e.y = e.ty; if (Math.abs(dd) < 0.2) e.dir = e.td;
+    _render(e, rt) {
+      const buf = e.buf; if (!buf || !buf.length) return;
+      const n = buf.length, L = buf[n - 1];
+      if (rt >= L.t) { e.x = L.x; e.y = L.y; e.dir = L.d; return; } // newer than anything we have: hold (no extrapolation, so a stopped entity never ends up off its real spot)
+      if (rt <= buf[0].t) { e.x = buf[0].x; e.y = buf[0].y; e.dir = buf[0].d; return; }
+      let i = 0; while (i < n - 2 && buf[i + 1].t <= rt) i++;
+      const A = buf[i], B = buf[i + 1], u = (rt - A.t) / (B.t - A.t || 1);
+      e.x = A.x + (B.x - A.x) * u; e.y = A.y + (B.y - A.y) * u;
+      const dd = ((B.d - A.d + 540) % 360) - 180; let d = A.d + dd * u; if (d > 180) d -= 360; else if (d <= -180) d += 360; e.dir = d;
+      if (i > 1) buf.splice(0, i - 1); // keep one sample before the render time
     }
-    _interp() { // runs at most once per frame; frame-rate independent (k = 1-(1-0.35)^frames)
+    _interp() { // cheap: at most once per ~10 ms
       if (!this.smooth) return;
-      const now = Date.now(), dt = now - this._lastInterp; if (dt < 10) return; this._lastInterp = now;
-      const k = 1 - Math.pow(1 - 0.35, Math.max(1, Math.min(6, Math.round(dt / 16.67))));
-      for (const e of this.remote.values()) this._ease(e, k);
-      for (const b of this.bots.values()) this._ease(b, k);
+      const now = Date.now(); if (now - this._lastInterp < 8) return; this._lastInterp = now;
+      const rt = now - this.interpDelay;
+      for (const e of this.remote.values()) this._render(e, rt);
+      for (const b of this.bots.values()) this._render(b, rt);
     }
+    _startPing() {
+      if (this._pingTimer) return;
+      this._pingTimer = setInterval(() => { if (this.ws && this.ws.readyState === 1) this._sendRaw({ type: 'ping', c: Date.now() }); else { clearInterval(this._pingTimer); this._pingTimer = null; } }, 2000);
+      if (typeof requestAnimationFrame === 'function' && !this._fpsOn) { this._fpsOn = true; const loop = () => { this._fpsN++; const n = Date.now(); if (n - this._fpsT >= 1000) { this._fps = Math.round(this._fpsN * 1000 / (n - this._fpsT)); this._fpsN = 0; this._fpsT = n; } requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
+    }
+    getPing() { return Math.round(this.pingMs); }
+    getFps() { return this._fps; }
+    getInterpDelay() { return Math.round(this.interpDelay); }
     setSmoothing(a) { this.smooth = String(a.S).toLowerCase() !== 'off'; if (!this.smooth) { for (const e of [...this.remote.values(), ...this.bots.values()]) if (e.tx !== undefined) { e.x = e.tx; e.y = e.ty; e.dir = e.td; } } }
     _onCompact(m) {
       switch (m.t) {
         case 'bs': if (Array.isArray(m.b)) for (const b of m.b) if (Array.isArray(b) && b.length === 6) this._botUpdate(b[0], b[1], b[2], b[3], b[4], b[5] === 1); break;
         case 'bf': if (Array.isArray(m.b)) for (const b of m.b) if (Array.isArray(b) && b.length === 4) this._botUpdate(b[0], b[1], b[2], null, null, b[3] === 1); break; // far bots: position only (minimap)
-        case 'ps': if (Array.isArray(m.p)) for (const e of m.p) { const r = this.remote.get(e.i); if (r) { this._target(r, e.x, e.y, e.d); r.gun = e.w; r.hp = e.h; r.seen = true; } } break;
+        case 'ps': this._arrival(Date.now()); if (Array.isArray(m.p)) for (const e of m.p) { const r = this.remote.get(e.i); if (r) { this._target(r, e.x, e.y, e.d); r.gun = e.w; r.hp = e.h; r.seen = true; } } break;
         case 'f': if (this.fired.length < 200) this.fired.push({ playerId: m.i, x: m.x, y: m.y, dir: m.d, gun: m.w, dmg: m.m, lag: m.l || 0 }); break;
       }
     }
@@ -335,7 +361,7 @@
     startGame() { this._sendRaw({ type: 'start_game' }); }
     sendPos(a) {
       if (this.matchState !== 'PLAYING' || !this.myAlive) return;
-      const now = Date.now(); if (now - this.lastPos < 80) return; this.lastPos = now; // ~12/s, below the server limit
+      const now = Date.now(); if (now - this.lastPos < 50) return; this.lastPos = now; // ~20/s, below the server limit (30/s)
       this._sendRaw({ type: 'pos', x: this._num(a.X, 19999), y: this._num(a.Y, 19999), dir: this._num(a.DIR, 360), gun: Math.max(0, Math.min(30, Math.round(Number(a.GUN) || 0))), hp: Math.max(0, Math.min(1000, Math.round(Number(a.HP) || 0))) });
     }
     sendFire(a) {

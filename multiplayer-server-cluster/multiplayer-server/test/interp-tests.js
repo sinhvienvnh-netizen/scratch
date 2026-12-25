@@ -11,24 +11,38 @@ const send = (e, m) => e._onMessage(JSON.stringify(m));
   const e = mk(), r = { I: 1 }, frame = () => sleep(17);
   send(e, { t: 'ps', p: [{ i: 'pa', x: 100, y: 50, d: 90, w: 1, h: 100 }] });
   T('first sight snaps to the position (no slide from 0,0)', e.getRemoteX(r) === 100 && e.getRemoteY(r) === 50 && e.getRemoteSeen(r));
-  send(e, { t: 'ps', p: [{ i: 'pa', x: 140, y: 50, d: 90, w: 1, h: 100 }] });
-  await frame(); const x1 = e.getRemoteX(r); await frame(); const x2 = e.getRemoteX(r); await frame(); await frame(); const x3 = e.getRemoteX(r);
-  T('small move is eased over several frames (' + x1.toFixed(1) + ' < ' + x2.toFixed(1) + ' < ' + x3.toFixed(1) + ' < 140)', x1 > 100 && x1 < x2 && x2 < x3 && x3 < 140.0001);
-  const ratio = (x1 - 100) / 40; T('first frame closes ~35% of the gap (got ' + Math.round(ratio * 100) + '%)', ratio > 0.3 && ratio < 0.65);
-  for (let i = 0; i < 30; i++) { await frame(); e.getRemoteX(r); } T('converges to the target', e.getRemoteX(r) === 140);
+  { // stream: server updates every 100 ms moving 10 units (=100 u/s), drawn every 17 ms
+    let xs = [], t0 = Date.now(), n = 0;
+    while (Date.now() - t0 < 1600) { if (Date.now() - t0 >= n * 100 && n < 16) { n++; send(e, { t: 'ps', p: [{ i: 'pa', x: 100 + n * 10, y: 50, d: 90, w: 1, h: 100 }] }); } await frame(); xs.push(e.getRemoteX(r)); }
+    const tail = xs.slice(12), steps = tail.slice(1).map((v, i) => v - tail[i]), mx = Math.max(...steps), mn = Math.min(...steps);
+    let stall = 0, worst = 0; for (const s of steps) { if (s < 0.2) { stall++; worst = Math.max(worst, stall); } else stall = 0; }
+    T('remote moves continuously between 100 ms updates: step/frame in [0, 3.5], never goes backwards (min ' + mn.toFixed(2) + ' max ' + mx.toFixed(2) + ')', mn >= -0.001 && mx < 3.5);
+    T('no stop-and-go: at most 2 consecutive near-zero frames while the stream runs (worst ' + worst + ')', worst <= 2);
+    T('draws the past, not the future: never beyond the newest update', Math.max(...xs) <= 260.001);
+  }
+  for (let i = 0; i < 30; i++) { await frame(); e.getRemoteX(r); } T('settles at the last update (260) and stops (no overshoot)', Math.abs(e.getRemoteX(r) - 260) < 0.01);
   send(e, { t: 'ps', p: [{ i: 'pa', x: 2000, y: -900, d: 90, w: 1, h: 100 }] });
   T('jump > 400 units (respawn / teleport) is instant, not a slide through walls', e.getRemoteX(r) === 2000 && e.getRemoteY(r) === -900);
   send(e, { t: 'ps', p: [{ i: 'pa', x: 2000, y: -900, d: 170, w: 1, h: 100 }] }); for (let i = 0; i < 30; i++) { await frame(); e.getRemoteDir(r); } send(e, { t: 'ps', p: [{ i: 'pa', x: 2000, y: -900, d: -170, w: 1, h: 100 }] });
   let seen = []; for (let i = 0; i < 12; i++) { await frame(); seen.push(e.getRemoteDir(r)); }
   T('turn 170 -> -170 takes the short way through 180 (min |dir| >= 170)', seen.every(d => Math.abs(d) >= 169.9), seen.map(d => d.toFixed(0)).join(','));
+  { // adaptive delay: 50 ms stream -> small delay; jittery 100 ms stream -> larger
+    const e2 = mk(); send(e2, { t: 'ps', p: [{ i: 'pa', x: 0, y: 0, d: 90, w: 1, h: 100 }] });
+    for (let k = 1; k <= 60; k++) { await sleep(50); send(e2, { t: 'ps', p: [{ i: 'pa', x: k, y: 0, d: 90, w: 1, h: 100 }] }); }
+    const d50 = e2.getInterpDelay();
+    for (let k = 1; k <= 40; k++) { await sleep(k % 2 ? 40 : 160); send(e2, { t: 'ps', p: [{ i: 'pa', x: 100 + k, y: 0, d: 90, w: 1, h: 100 }] }); }
+    const dj = e2.getInterpDelay();
+    T('delay adapts: steady 20 Hz -> ' + d50 + ' ms, jittery stream -> ' + dj + ' ms (larger, 80..220)', d50 >= 80 && d50 <= 130 && dj > d50 && dj <= 220);
+    send(e2, { type: 'pong', version: 1, c: Date.now() - 42 }); T('pong sets ping ~42 ms', Math.abs(e2.getPing() - 42) <= 3);
+  }
   // bots: near update + far update (position only keeps dir/gun)
   send(e, { t: 'bs', b: [[7, 300, 300, 45, 1, 1]] }); send(e, { t: 'bf', b: [[7, 320, 300, 1], [9, 5000, 5000, 1]] });
   T('far update keeps direction + gun of a bot, creates unseen bots', e.getBotDir({ I: 7 }) === 45 && e.getBotGun({ I: 7 }) === 1 && e.getBotSeen({ I: 9 }) && e.getBotX({ I: 9 }) === 5000);
-  await frame(); await frame(); T('bot moves smoothly toward the far-update position', e.getBotX({ I: 7 }) > 300 && e.getBotX({ I: 7 }) < 320);
+  await sleep(100); send(e, { t: 'bf', b: [[7, 340, 300, 1]] }); await sleep(180); T('bot moves smoothly toward the far-update position (' + e.getBotX({ I: 7 }).toFixed(1) + ')', e.getBotX({ I: 7 }) > 300 && e.getBotX({ I: 7 }) < 341);
   send(e, { t: 'bs', b: [[7, 320, 300, 45, 1, 0]] }); T('death flag applied', !e.getBotAlive({ I: 7 }));
   // legacy messages go through the same smoothing
   send(e, { type: 'bots_state', version: 1, roomCode: 'AAAAA', bots: [[11, 10, 10, 0, 0, 1]] }); send(e, { type: 'bots_state', version: 1, roomCode: 'AAAAA', bots: [[11, 60, 10, 0, 0, 1]] });
-  await frame(); const bx = e.getBotX({ I: 11 }); T('legacy bots_state is smoothed too (' + bx.toFixed(1) + ')', bx > 10 && bx < 60);
+  await sleep(100); send(e, { type: 'bots_state', version: 1, roomCode: 'AAAAA', bots: [[11, 110, 10, 0, 0, 1]] }); await sleep(180); const bx = e.getBotX({ I: 11 }); T('legacy bots_state is smoothed too (' + bx.toFixed(1) + ')', bx > 10 && bx < 111);
   // switch off
   e.setSmoothing({ S: 'off' }); send(e, { t: 'ps', p: [{ i: 'pa', x: 2050, y: -900, d: 10, w: 1, h: 100 }] }); T('smoothing off: exact positions', e.getRemoteX(r) === 2050 && e.getRemoteDir(r) === 10);
   // compact shot and clock sync

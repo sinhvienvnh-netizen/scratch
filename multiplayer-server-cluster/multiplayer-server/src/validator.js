@@ -19,6 +19,7 @@ const SCHEMAS = {
   start_game: {},
   pos: { x: 'num', y: 'num', dir: 'num', gun: 'gun', hp: 'hp' },
   fire: { x: 'num', y: 'num', dir: 'num', gun: 'gun', dmg: 'dmg', ts: 'ts?' },
+  ping: { c: 'ts' },
   died: { killerId: 'id?' },
   bots_sync: { bots: 'botarray' },
   bot_hit: { botIndex: 'botidx', dmg: 'dmg' },
