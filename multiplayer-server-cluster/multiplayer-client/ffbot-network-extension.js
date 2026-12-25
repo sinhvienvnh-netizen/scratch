@@ -182,16 +182,21 @@
     // Every network update is stored with its arrival time. Entities are DRAWN INTERP_DELAY_MS in the past and moved linearly between the two
     // samples around that time, so motion is continuous at any frame rate even though the server only sends ~10-30 updates/s.
     _arrival(now) { // learn the real update interval + jitter and size the render delay from it (1.6 intervals + 3x jitter, 80..220 ms)
-      if (this._lastPs) { const g = now - this._lastPs; if (g < 400) { this._devEma += (Math.abs(g - this._gapEma) - this._devEma) * 0.1; this._gapEma += (g - this._gapEma) * 0.1; } }
-      this._lastPs = now; const want = Math.max(80, Math.min(220, this._gapEma * 1.6 + this._devEma * 3)); this.interpDelay += (want - this.interpDelay) * 0.05;
+      if (this._lastPs) { const g = now - this._lastPs; if (g < 400) this._gapEma += (g - this._gapEma) * 0.1; }
+      this._lastPs = now; const want = Math.max(90, Math.min(250, 60 + this._devEma * 2.5 + this._gapEma * 0.8)); this.interpDelay += (want - this.interpDelay) * 0.05;
     }
-    _target(e, x, y, dir) {
+    _target(e, x, y, dir, s) {
       const now = Date.now();
       e.tx = x; e.ty = y; e.td = dir;
-      if (!this.smooth || !e.seen || Math.hypot(x - e.x, y - e.y) > 400) { e.x = x; e.y = y; e.dir = dir; e.buf = [{ t: now, x, y, d: dir }]; return; } // first sight / teleport / respawn: snap
+      if (!this.smooth || !e.seen || Math.hypot(x - e.x, y - e.y) > 400) { e.x = x; e.y = y; e.dir = dir; e.buf = [{ t: now, x, y, d: dir }]; if (typeof s === 'number') e.off = now - s; return; } // first sight / teleport / respawn: snap
+      let t = now;
+      if (typeof s === 'number') { // time the sample by the SENDER's clock so server batching / network jitter does not change the apparent speed
+        const cand = now - s; if (e.off === undefined || cand < e.off) e.off = cand; else e.off += (cand - e.off) * 0.01; // lowest-latency baseline, drifts up slowly
+        t = s + e.off; const late = now - t; this._devEma += (late - this._devEma) * 0.05; if (t > now) t = now;
+      }
       const buf = e.buf || (e.buf = []); const last = buf[buf.length - 1];
-      if (last && now - last.t < 3) { last.x = x; last.y = y; last.d = dir; return; }
-      buf.push({ t: now, x, y, d: dir }); if (buf.length > 16) buf.shift();
+      if (last && t <= last.t) { if (t === last.t) { last.x = x; last.y = y; last.d = dir; } return; }
+      buf.push({ t, x, y, d: dir }); if (buf.length > 24) buf.shift();
     }
     _botUpdate(i, x, y, dir, gun, alive) {
       let b = this.bots.get(i);
@@ -230,7 +235,7 @@
       switch (m.t) {
         case 'bs': if (Array.isArray(m.b)) for (const b of m.b) if (Array.isArray(b) && b.length === 6) this._botUpdate(b[0], b[1], b[2], b[3], b[4], b[5] === 1); break;
         case 'bf': if (Array.isArray(m.b)) for (const b of m.b) if (Array.isArray(b) && b.length === 4) this._botUpdate(b[0], b[1], b[2], null, null, b[3] === 1); break; // far bots: position only (minimap)
-        case 'ps': this._arrival(Date.now()); if (Array.isArray(m.p)) for (const e of m.p) { const r = this.remote.get(e.i); if (r) { this._target(r, e.x, e.y, e.d); r.gun = e.w; r.hp = e.h; r.seen = true; } } break;
+        case 'ps': this._arrival(Date.now()); if (Array.isArray(m.p)) for (const e of m.p) { const r = this.remote.get(e.i); if (r) { this._target(r, e.x, e.y, e.d, e.s); r.gun = e.w; r.hp = e.h; r.seen = true; } } break;
         case 'f': if (this.fired.length < 200) this.fired.push({ playerId: m.i, x: m.x, y: m.y, dir: m.d, gun: m.w, dmg: m.m, lag: m.l || 0 }); break;
       }
     }
@@ -361,8 +366,8 @@
     startGame() { this._sendRaw({ type: 'start_game' }); }
     sendPos(a) {
       if (this.matchState !== 'PLAYING' || !this.myAlive) return;
-      const now = Date.now(); if (now - this.lastPos < 50) return; this.lastPos = now; // ~20/s, below the server limit (30/s)
-      this._sendRaw({ type: 'pos', x: this._num(a.X, 19999), y: this._num(a.Y, 19999), dir: this._num(a.DIR, 360), gun: Math.max(0, Math.min(30, Math.round(Number(a.GUN) || 0))), hp: Math.max(0, Math.min(1000, Math.round(Number(a.HP) || 0))) });
+      const now = Date.now(); if (now - this.lastPos < 30) return; this.lastPos = now; // up to ~33/s (every Scratch frame at 30 fps), below the server limit (45/s)
+      this._sendRaw({ type: 'pos', x: this._num(a.X, 19999), y: this._num(a.Y, 19999), dir: this._num(a.DIR, 360), gun: Math.max(0, Math.min(30, Math.round(Number(a.GUN) || 0))), hp: Math.max(0, Math.min(1000, Math.round(Number(a.HP) || 0))), st: Math.round(typeof performance !== 'undefined' ? performance.now() : Date.now() % 1e9) });
     }
     sendFire(a) {
       if (this.matchState !== 'PLAYING' || !this.myAlive) return;

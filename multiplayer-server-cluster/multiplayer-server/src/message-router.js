@@ -111,7 +111,7 @@ class MessageRouter {
       const dt = Math.max(now - p.posAt, 50) / 1000;
       if (Math.hypot(m.x - p.pos.x, m.y - p.pos.y) > max * dt + 600) { p.speedViolations = (p.speedViolations || 0) + 1; return; }
     }
-    p.posAt = now; p.pos = { x: m.x, y: m.y, dir: m.dir, gun: m.gun, hp: m.hp }; p.dirty = true; room.lastActivity = now;
+    p.posAt = now; p.pos = { x: m.x, y: m.y, dir: m.dir, gun: m.gun, hp: m.hp, st: m.st }; p.dirty = true; room.lastActivity = now;
   }
   onFire(p, m) {
     const room = this._live(p); if (!room) return; if (!this._allow(p, 'fire', this.config.firePerSec)) return;

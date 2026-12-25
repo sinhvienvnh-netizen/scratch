@@ -15,7 +15,7 @@ function load(env = process.env) {
     maxPayload: num(env.MAX_PAYLOAD_BYTES, 4096),
     rateBurst: num(env.RATE_BURST, 160),
     ratePerSec: num(env.RATE_PER_SEC, 100),
-    posPerSec: num(env.POS_PER_SEC, 30),
+    posPerSec: num(env.POS_PER_SEC, 45),
     firePerSec: num(env.FIRE_PER_SEC, 12),
     serverBots: env.SERVER_BOTS !== '0',
     botTickMs: 1000 / 30, botSendEvery: 3,

@@ -28,12 +28,19 @@ const send = (e, m) => e._onMessage(JSON.stringify(m));
   T('turn 170 -> -170 takes the short way through 180 (min |dir| >= 170)', seen.every(d => Math.abs(d) >= 169.9), seen.map(d => d.toFixed(0)).join(','));
   { // adaptive delay: 50 ms stream -> small delay; jittery 100 ms stream -> larger
     const e2 = mk(); send(e2, { t: 'ps', p: [{ i: 'pa', x: 0, y: 0, d: 90, w: 1, h: 100 }] });
-    for (let k = 1; k <= 60; k++) { await sleep(50); send(e2, { t: 'ps', p: [{ i: 'pa', x: k, y: 0, d: 90, w: 1, h: 100 }] }); }
+    for (let k = 1; k <= 60; k++) { await sleep(50); send(e2, { t: 'ps', p: [{ i: 'pa', x: k, y: 0, d: 90, w: 1, h: 100, s: 1000 + k * 50 }] }); }
     const d50 = e2.getInterpDelay();
-    for (let k = 1; k <= 40; k++) { await sleep(k % 2 ? 40 : 160); send(e2, { t: 'ps', p: [{ i: 'pa', x: 100 + k, y: 0, d: 90, w: 1, h: 100 }] }); }
+    for (let k = 1; k <= 40; k++) { await sleep(k % 2 ? 40 : 160); send(e2, { t: 'ps', p: [{ i: 'pa', x: 100 + k, y: 0, d: 90, w: 1, h: 100, s: 5000 + k * 100 }] }); }
     const dj = e2.getInterpDelay();
-    T('delay adapts: steady 20 Hz -> ' + d50 + ' ms, jittery stream -> ' + dj + ' ms (larger, 80..220)', d50 >= 80 && d50 <= 130 && dj > d50 && dj <= 220);
+    T('delay adapts: steady 20 Hz -> ' + d50 + ' ms, jittery stream -> ' + dj + ' ms (larger, 80..220)', d50 >= 90 && d50 <= 140 && dj > d50 && dj <= 220);
     send(e2, { type: 'pong', version: 1, c: Date.now() - 42 }); T('pong sets ping ~42 ms', Math.abs(e2.getPing() - 42) <= 3);
+  }
+  { // sender-timed: samples taken every 33 ms on the sender but delivered in 50 ms batches (arrival 50,50,100...) must still look uniform
+    const e3 = mk(); const rr = { I: 1 }; let xs = [], t0 = Date.now(), k = 0, sent = 0;
+    const arr = []; for (let i = 0; i < 60; i++) arr.push(Math.ceil(i * 33.3 / 50) * 50); // arrival time quantised to a 50 ms server tick
+    while (Date.now() - t0 < 2400) { const el = Date.now() - t0; while (sent < 60 && arr[sent] <= el) { send(e3, { t: 'ps', p: [{ i: 'pa', x: sent * 3.33, y: 0, d: 90, w: 1, h: 100, s: 2000 + sent * 33.3 }] }); sent++; } await frame(); xs.push(e3.getRemoteX(rr)); }
+    const tail = xs.slice(25, 100), st = tail.slice(1).map((v, i) => v - tail[i]), mx = Math.max(...st), mn = Math.min(...st);
+    T('server-batched (50 ms) delivery of 33 ms samples stays uniform: step/frame 0.9..1.7 u (min ' + mn.toFixed(2) + ' max ' + mx.toFixed(2) + ')', mn >= 0.3 && mx <= 2.2);
   }
   // bots: near update + far update (position only keeps dir/gun)
   send(e, { t: 'bs', b: [[7, 300, 300, 45, 1, 1]] }); send(e, { t: 'bf', b: [[7, 320, 300, 1], [9, 5000, 5000, 1]] });

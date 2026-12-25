@@ -17,7 +17,7 @@ const SCHEMAS = {
   request_room_state: {},
   leave_room: {},
   start_game: {},
-  pos: { x: 'num', y: 'num', dir: 'num', gun: 'gun', hp: 'hp' },
+  pos: { x: 'num', y: 'num', dir: 'num', gun: 'gun', hp: 'hp', st: 'st?' },
   fire: { x: 'num', y: 'num', dir: 'num', gun: 'gun', dmg: 'dmg', ts: 'ts?' },
   ping: { c: 'ts' },
   died: { killerId: 'id?' },
@@ -43,6 +43,7 @@ function checkField(kind, v) {
     case 'botarray': return Array.isArray(v) && v.length <= 40 && v.every(b => Array.isArray(b) && b.length === 6 &&
       Number.isInteger(b[0]) && b[0] >= 1 && b[0] <= 40 && b.slice(1, 3).every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 20000) &&
       typeof b[3] === 'number' && Number.isFinite(b[3]) && Math.abs(b[3]) <= 720 && Number.isInteger(b[4]) && b[4] >= 0 && b[4] <= 30 && (b[5] === 0 || b[5] === 1));
+    case 'st': return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10; // sender-side clock (ms), only used for interpolation timing
     case 'ts': return typeof v === 'number' && Number.isFinite(v) && v > 1e12 && v < 4e12; // epoch ms in SERVER time
     case 'id': return typeof v === 'string' && /^[a-z0-9]{3,20}$/.test(v);
   }

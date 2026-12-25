@@ -45,7 +45,7 @@ function sendPlayersForTick(room, tickCounter, send, cfg) {
   const r2 = cfg.aoiRadius * cfg.aoiRadius, members = [...room.players.values()];
   const dirty = members.filter(m => m.dirty && m.pos);
   const farCycle = tickCounter % cfg.farPlayerEveryTicks === 0;
-  const compact = (m) => ({ i: m.playerId, x: R(m.pos.x), y: R(m.pos.y), d: R(m.pos.dir), w: m.pos.gun, h: m.pos.hp });
+  const compact = (m) => ({ i: m.playerId, x: R(m.pos.x), y: R(m.pos.y), d: R(m.pos.dir), w: m.pos.gun, h: m.pos.hp, s: m.pos.st });
   for (const m of members) {
     if (m.connection !== 'ONLINE') continue;
     if (!m.compact) { // legacy path: unchanged behaviour
